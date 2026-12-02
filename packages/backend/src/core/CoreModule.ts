@@ -147,7 +147,6 @@ import { ApMfmService } from './activitypub/ApMfmService.js';
 import { ApRendererService } from './activitypub/ApRendererService.js';
 import { ApRequestService } from './activitypub/ApRequestService.js';
 import { ApResolverService } from './activitypub/ApResolverService.js';
-import { JsonLdService } from './activitypub/JsonLdService.js';
 import { RemoteLoggerService } from './RemoteLoggerService.js';
 import { RemoteUserResolveService } from './RemoteUserResolveService.js';
 import { WebfingerService } from './WebfingerService.js';
@@ -304,7 +303,6 @@ const $ApMfmService: Provider = { provide: 'ApMfmService', useExisting: ApMfmSer
 const $ApRendererService: Provider = { provide: 'ApRendererService', useExisting: ApRendererService };
 const $ApRequestService: Provider = { provide: 'ApRequestService', useExisting: ApRequestService };
 const $ApResolverService: Provider = { provide: 'ApResolverService', useExisting: ApResolverService };
-const $JsonLdService: Provider = { provide: 'JsonLdService', useExisting: JsonLdService };
 const $RemoteLoggerService: Provider = { provide: 'RemoteLoggerService', useExisting: RemoteLoggerService };
 const $RemoteUserResolveService: Provider = { provide: 'RemoteUserResolveService', useExisting: RemoteUserResolveService };
 const $WebfingerService: Provider = { provide: 'WebfingerService', useExisting: WebfingerService };
@@ -464,7 +462,6 @@ const $SponsorsService: Provider = { provide: 'SponsorsService', useExisting: Sp
 		ApRendererService,
 		ApRequestService,
 		ApResolverService,
-		JsonLdService,
 		RemoteLoggerService,
 		RemoteUserResolveService,
 		WebfingerService,
@@ -620,7 +617,6 @@ const $SponsorsService: Provider = { provide: 'SponsorsService', useExisting: Sp
 		$ApRendererService,
 		$ApRequestService,
 		$ApResolverService,
-		$JsonLdService,
 		$RemoteLoggerService,
 		$RemoteUserResolveService,
 		$WebfingerService,
@@ -776,7 +772,6 @@ const $SponsorsService: Provider = { provide: 'SponsorsService', useExisting: Sp
 		ApRendererService,
 		ApRequestService,
 		ApResolverService,
-		JsonLdService,
 		RemoteLoggerService,
 		RemoteUserResolveService,
 		WebfingerService,
@@ -930,7 +925,6 @@ const $SponsorsService: Provider = { provide: 'SponsorsService', useExisting: Sp
 		$ApRendererService,
 		$ApRequestService,
 		$ApResolverService,
-		$JsonLdService,
 		$RemoteLoggerService,
 		$RemoteUserResolveService,
 		$WebfingerService,
