@@ -12,7 +12,6 @@ import type { MiRelay } from '@/models/Relay.js';
 import { QueueService } from '@/core/QueueService.js';
 import { ApRendererService } from '@/core/activitypub/ApRendererService.js';
 import { DI } from '@/di-symbols.js';
-import { deepClone } from '@/misc/clone.js';
 import { bindThis } from '@/decorators.js';
 import { SystemAccountService } from '@/core/SystemAccountService.js';
 import { UtilityService } from '@/core/UtilityService.js';
@@ -20,8 +19,6 @@ import { CacheManagementService, ManagedMemorySingleCache } from '@/global/Cache
 import type { IActivity } from '@/core/activitypub/type.js';
 import { LoggerService } from '@/core/LoggerService.js';
 import type Logger from '@/logger.js';
-import { renderInlineError } from '@/misc/render-inline-error.js';
-import type { Signed } from '@/core/activitypub/JsonLdService.js';
 
 @Injectable()
 export class RelayService {
@@ -137,7 +134,7 @@ export class RelayService {
 	}
 
 	@bindThis
-	public async deliverToRelays(user: { id: MiUser['id']; host: null; }, activity: any): Promise<void> {
+	public async deliverToRelays(user: { id: MiUser['id']; host: null; }, activity: IActivity | null): Promise<void> {
 		if (activity == null) return;
 
 		const relays = await this.relaysCache.fetch(() => this.relaysRepository.findBy({
@@ -145,22 +142,14 @@ export class RelayService {
 		}));
 		if (relays.length === 0) return;
 
-		const copy = deepClone(activity);
-		if (!copy.to) copy.to = ['https://www.w3.org/ns/activitystreams#Public'];
-
-		const signed = await this.signActivity(copy, user);
+		// Relayed activities must be public, but preserve the original value in case a private activity is sent by mistake.
+		const copy = {
+			...activity,
+			to: activity.to ?? ['https://www.w3.org/ns/activitystreams#Public'],
+		};
 
 		for (const relay of relays) {
-			await this.queueService.deliver(user, signed, relay.inbox, false);
-		}
-	}
-
-	private async signActivity<T extends IActivity>(activity: T, user: { id: MiUser['id']; host: null; }): Promise<T | Signed<T>> {
-		try {
-			return await this.apRendererService.attachLdSignature(activity, user);
-		} catch (err) {
-			this.logger.warn(`Error signing activity ${activity.id}: ${renderInlineError(err)}`);
-			return activity;
+			this.queueService.deliver(user, copy, relay.inbox, false);
 		}
 	}
 }
