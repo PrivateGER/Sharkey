@@ -4738,7 +4738,7 @@ declare module '../api.js' {
     /**
      * No description provided.
      * 
-     * **Credential required**: *No*
+     * **Credential required**: *Yes* / **Permission**: *read:account*
      */
     request<E extends 'top-posts', P extends Endpoints[E]['req']>(
       endpoint: E,
