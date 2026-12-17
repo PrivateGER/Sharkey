@@ -4,15 +4,16 @@
  */
 
 import { Inject, Injectable } from '@nestjs/common';
+import { NotBrackets } from 'typeorm';
 import { Endpoint } from '@/server/api/endpoint-base.js';
-import type { NotesRepository } from '@/models/_.js';
+import { MiFollowing, type NotesRepository } from '@/models/_.js';
+import type { MiLocalUser } from '@/models/User.js';
 import { QueryService } from '@/core/QueryService.js';
 import { NoteEntityService } from '@/core/entities/NoteEntityService.js';
 import { topPostScoreExplanation } from '@/models/json-schema/top-post.js';
 import { DI } from '@/di-symbols.js';
 import { explainTopPost, rankTopPosts, type TopPostCandidate } from '@/misc/top-posts.js';
 import type { Packed } from '@/misc/json-schema.js';
-import type { DataSource } from 'typeorm';
 
 export const meta = {
 	tags: ['notes'],
@@ -47,6 +48,9 @@ export const meta = {
 	},
 } as const;
 
+// How many visible candidates to rank from each of the followed and discovery pools.
+const POOL_SIZE = 100;
+
 export const paramDef = {
 	type: 'object',
 	properties: {
@@ -61,46 +65,15 @@ export default class extends Endpoint<typeof meta, typeof paramDef> { // eslint-
 		@Inject(DI.notesRepository)
 		private notesRepository: NotesRepository,
 
-		@Inject(DI.db)
-		private db: DataSource,
-
 		private noteEntityService: NoteEntityService,
 		private queryService: QueryService,
 	) {
 		super(meta, paramDef, async (ps, me) => {
-			const candidates = await this.db.query<TopPostCandidate[]>(`
-				WITH eligible AS NOT MATERIALIZED (
-					SELECT * FROM top_interesting_posts_for_local_users
-					WHERE author_id <> $1 AND created_at >= now() - INTERVAL '24 hours'
-				)
-				(SELECT p.*, true AS is_following FROM eligible p
-				 JOIN following f ON f."followerId" = $1 AND f."followeeId" = p.author_id
-				 ORDER BY base_score DESC, created_at DESC, post_id DESC LIMIT 100)
-				UNION ALL
-				(SELECT p.*, false AS is_following FROM eligible p
-				 WHERE NOT EXISTS (SELECT 1 FROM following f WHERE f."followerId" = $1 AND f."followeeId" = p.author_id)
-				 ORDER BY base_score DESC, created_at DESC, post_id DESC LIMIT 100)
-				ORDER BY base_score DESC, created_at DESC, post_id DESC
-			`, [me.id]);
+			const pools = await Promise.all([this.fetchPool(me, true), this.fetchPool(me, false)]);
+			const candidates = pools.flatMap(pool => pool.candidates);
 			if (candidates.length === 0) return [];
 
-			const query = this.notesRepository.createQueryBuilder('note')
-				.where('note.id IN (:...ids)', { ids: candidates.map(p => p.post_id) })
-				.innerJoinAndSelect('note.user', 'user')
-				.andWhere('note.visibility = \'public\' AND note.channelId IS NULL AND note.replyId IS NULL')
-				.andWhere('user.isExplorable = TRUE AND user.isDeleted = FALSE');
-
-			this.queryService.generateExcludedRenotesQueryForNotes(query);
-			this.queryService.generateBlockedHostQueryForNote(query);
-			this.queryService.generateSuspendedUserQueryForNote(query);
-			this.queryService.generateSilencedUserQueryForNotes(query, me);
-			this.queryService.generateMutedUserQueryForNotes(query, me);
-			this.queryService.generateMutedNoteThreadQuery(query, me);
-			this.queryService.generateBlockedUserQueryForNotes(query, me);
-			this.queryService.andNotBlockingUser(query, ':meId', 'note.userId');
-			this.queryService.andNotBlockingUser(query, ':meId', 'note.renoteUserId');
-
-			const notes = new Map((await query.getMany()).map(note => [note.id, note]));
+			const notes = new Map(pools.flatMap(pool => pool.notes).map(note => [note.id, note]));
 			const packed = new Map<string, Packed<'Note'>>();
 			let ranked = rankTopPosts(candidates.filter(p => notes.has(p.post_id)));
 			let batch = ranked.slice(0, ps.limit);
@@ -121,5 +94,48 @@ export default class extends Endpoint<typeof meta, typeof paramDef> { // eslint-
 				note: packed.get(item.post_id)!, score: item.score, scoreExplanation: explainTopPost(item),
 			}));
 		});
+	}
+
+	/**
+	 * Fetches the strongest candidates the reader can see, from authors they follow or from everyone else.
+	 * Exclusions run in the same query as the limit, so that excluded notes cannot use up the pool.
+	 */
+	private async fetchPool(me: MiLocalUser, following: boolean) {
+		const query = this.notesRepository.createQueryBuilder('note')
+			.innerJoin('top_interesting_posts_for_local_users', 'p', 'p.post_id = note.id')
+			.addSelect('to_jsonb(p)', 'candidate');
+
+		if (following) {
+			// Joined ahead of the other tables, so that the planner can start from the reader's follows.
+			query.innerJoin(MiFollowing, 'followed', 'followed.followerId = :meId AND followed.followeeId = p.author_id');
+		} else {
+			query.andWhere(new NotBrackets(qb => this.queryService.orFollowingUser(qb, ':meId', 'p.author_id')));
+		}
+
+		query
+			.innerJoinAndSelect('note.user', 'user')
+			.andWhere('p.author_id <> :meId AND p.created_at >= now() - INTERVAL \'24 hours\'', { meId: me.id })
+			.andWhere('note.visibility = \'public\' AND note.channelId IS NULL AND note.replyId IS NULL')
+			.andWhere('user.isExplorable = TRUE AND user.isDeleted = FALSE')
+			.orderBy('p.base_score', 'DESC')
+			.addOrderBy('p.created_at', 'DESC')
+			.addOrderBy('p.post_id', 'DESC')
+			.limit(POOL_SIZE);
+
+		this.queryService.generateExcludedRenotesQueryForNotes(query);
+		this.queryService.generateBlockedHostQueryForNote(query);
+		this.queryService.generateSuspendedUserQueryForNote(query);
+		this.queryService.generateSilencedUserQueryForNotes(query, me);
+		this.queryService.generateMutedUserQueryForNotes(query, me);
+		this.queryService.generateMutedNoteThreadQuery(query, me);
+		this.queryService.generateBlockedUserQueryForNotes(query, me);
+		this.queryService.andNotBlockingUser(query, ':meId', 'note.userId');
+		this.queryService.andNotBlockingUser(query, ':meId', 'note.renoteUserId');
+
+		const { entities, raw } = await query.getRawAndEntities<{ candidate: Omit<TopPostCandidate, 'is_following'> }>();
+		return {
+			notes: entities,
+			candidates: raw.map(row => ({ ...row.candidate, is_following: following })),
+		};
 	}
 }

@@ -8,7 +8,7 @@ process.env.NODE_ENV = 'test';
 import { api, initTestDb, post, signup } from '../utils.js';
 import { TopPostCandidates1797135694084 } from '../../migration/1797135694084-TopPostCandidates.js';
 import { genAidx } from '@/misc/id/aidx.js';
-import { MiFollowing, MiNote, MiUser, MiUserProfile } from '@/models/_.js';
+import { MiFollowing, MiMuting, MiNote, MiUser, MiUserProfile } from '@/models/_.js';
 import type { DataSource } from 'typeorm';
 import type * as misskey from 'misskey-js';
 
@@ -50,6 +50,34 @@ describe('Top Posts', () => {
 		return note.id;
 	}
 
+	// Bulk helpers for tests that need more authors than signing up one by one allows.
+	async function insertAuthors(prefix: string, count: number) {
+		const now = Date.now();
+		const authors = Array.from({ length: count }, (_, i) => ({
+			id: genAidx(now), username: prefix + i, usernameLower: prefix + i,
+		}));
+		await db.getRepository(MiUser).insert(authors);
+		await db.getRepository(MiUserProfile).insert(authors.map(author => ({ userId: author.id })));
+		return authors;
+	}
+
+	async function insertCandidates(authors: { id: string }[], reactions: (index: number) => number) {
+		const now = Date.now();
+		const notes = authors.map((author, i) => ({
+			id: genAidx(now), userId: author.id, text: 'Candidate', visibility: 'public' as const,
+			reactions: { like: reactions(i) },
+		}));
+		await db.getRepository(MiNote).insert(notes);
+		return notes.map(note => note.id);
+	}
+
+	async function follow(authors: { id: string }[]) {
+		const now = Date.now();
+		await db.getRepository(MiFollowing).insert(authors.map(author => ({
+			id: genAidx(now), followerId: reader.id, followeeId: author.id,
+		})));
+	}
+
 	async function feed(limit = 25) {
 		const res = await api('top-posts', { limit }, reader);
 		if (res.status !== 200) throw new Error(JSON.stringify(res.body));
@@ -63,27 +91,15 @@ describe('Top Posts', () => {
 	});
 
 	test('finds followed posts below the discovery cutoff and leaves room for discovery', async () => {
-		const now = Date.now();
-		const authors = Array.from({ length: 120 }, (_, i) => ({
-			id: genAidx(now), username: 'author' + i, usernameLower: 'author' + i,
-		}));
-		const followed = authors.slice(0, 12);
-		await db.getRepository(MiUser).insert(authors);
-		await db.getRepository(MiUserProfile).insert(authors.map(author => ({ userId: author.id })));
-		await db.getRepository(MiFollowing).insert(followed.map(author => ({
-			id: genAidx(now), followerId: reader.id, followeeId: author.id,
-		})));
-		const notes = authors.map((author, i) => ({
-			id: genAidx(now), userId: author.id, text: 'Candidate', visibility: 'public' as const,
-			reactions: { like: i < followed.length ? 9 : 24 },
-		}));
-		await db.getRepository(MiNote).insert(notes);
+		const authors = await insertAuthors('author', 120);
+		await follow(authors.slice(0, 12));
+		const notes = await insertCandidates(authors, i => i < 12 ? 9 : 24);
 		await refresh();
 
 		const results = await feed();
 		const expected = [...notes.slice(2, 12).reverse(), ...notes.slice(-15).reverse()];
-		expect(results.map(p => p.note.id)).toEqual(expected.map(n => n.id));
-		expect((await feed(5)).map(p => p.note.id)).toEqual(expected.slice(0, 5).map(n => n.id));
+		expect(results.map(p => p.note.id)).toEqual(expected);
+		expect((await feed(5)).map(p => p.note.id)).toEqual(expected.slice(0, 5));
 	});
 
 	test('follows change the ranking without waiting for a refresh, and scores explain the result', async () => {
@@ -167,6 +183,55 @@ describe('Top Posts', () => {
 		await refresh();
 		await api('i/update', { makeNotesFollowersOnlyBefore: Math.ceil(Date.now() / 1000) + 60 }, restricted);
 		expect((await feed(1)).map(p => p.note.id)).toEqual([visible]);
+	});
+
+	test('looks past excluded posts that outrank every visible one in both pools', async () => {
+		const mutedFollowed = await insertAuthors('mutedfollowed', 105);
+		const mutedStrangers = await insertAuthors('mutedstranger', 105);
+		await insertCandidates([...mutedFollowed, ...mutedStrangers], () => 500);
+		const fromFriend = await candidate(friend, 2);
+		const fromStranger = await candidate(stranger, 3);
+		await refresh();
+		await follow([...mutedFollowed, friend]);
+		await db.getRepository(MiMuting).insert([...mutedFollowed, ...mutedStrangers].map(author => ({
+			id: genAidx(Date.now()), muterId: reader.id, muteeId: author.id,
+		})));
+		expect((await feed()).map(p => p.note.id)).toEqual([fromFriend, fromStranger]);
+	});
+
+	test('scores an author\'s second post in full when the reader cannot see their first', async () => {
+		const first = await candidate(friend, 100);
+		const second = await candidate(friend, 80);
+		const different = await candidate(stranger, 30);
+		await refresh();
+		// Marked down, the second post ranks below the stranger's. At full score it ranks above.
+		expect((await feed()).map(p => p.note.id)).toEqual([first, different, second]);
+		await api('notes/thread-muting/create', { noteId: first }, reader);
+		const results = await feed();
+		expect(results.map(p => p.note.id)).toEqual([second, different]);
+		expect(results[0].score).toBeCloseTo(Math.log(81) * 1.5, 2);
+		expect(results[0].scoreExplanation.components.diversity.factor).toBe(1);
+	});
+
+	test('passes a follow boost on when a boosted post is hidden during packing', async () => {
+		const restricted = await signup();
+		const followed = await insertAuthors('boosted', 10);
+		await follow([restricted, ...followed]);
+		// Eleven followed posts: the restricted one is strongest, so the weakest starts out as the eleventh, unboosted.
+		await candidate(restricted, 40);
+		const fromFollowed = await insertCandidates(followed, i => 30 - i);
+		const fromStranger = await candidate(stranger, 60);
+		await refresh();
+		const before = await feed();
+		expect(before.map(p => p.note.id).slice(-2)).toEqual([fromStranger, fromFollowed[9]]);
+		expect(before[11].scoreExplanation.components.following).toEqual({ is_following: true, boost: 1 });
+
+		await api('i/update', { makeNotesFollowersOnlyBefore: Math.ceil(Date.now() / 1000) + 60 }, restricted);
+		const results = await feed();
+		expect(results.map(p => p.note.id)).toEqual([...fromFollowed, fromStranger]);
+		expect(results[9].scoreExplanation.components.following).toEqual({ is_following: true, boost: 2 });
+		expect(results[9].score).toBeCloseTo(Math.log(22) * 1.5 * 2, 2);
+		expect(results[9].score).toBeCloseTo(before[11].score * 2, 2);
 	});
 
 	test('rollback restores viewer rankings and concurrent refresh', async () => {
