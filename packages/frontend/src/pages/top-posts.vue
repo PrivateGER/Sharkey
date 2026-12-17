@@ -6,7 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <template>
 <MkStickyContainer>
 	<template #header><MkPageHeader :actions="headerActions" :tabs="headerTabs"/></template>
-	<MkPullToRefresh :refresher="() => fetchPosts">
+	<MkPullToRefresh :refresher="fetchPosts">
 		<div class="_spacer" style="--MI_SPACER-w: 800px;">
 			<div class="top-posts">
 				<div v-if="!$i" class="empty">
@@ -27,14 +27,14 @@ SPDX-License-Identifier: AGPL-3.0-only
 				<div v-else>
 					<MkInfo v-if="showInfo" class="info" :closable="true" @close="hideInfo">
 						<b>About Top Posts</b>
-						<p>This feed shows the top 25 posts that are currently trending based on a scoring system that considers:</p>
+						<p>Top Posts shows up to 25 public posts and quotes from the past 24 hours.</p>
 						<ul>
-							<li>Engagement (reactions, replies, and renotes)</li>
-							<li>Recency (newer posts score higher)</li>
-							<li>Following status (posts from users you follow get a boost)</li>
+							<li>Reactions, renotes and replies raise a post’s score. Each extra interaction counts a little less.</li>
+							<li>Scores halve every eight hours. Local posts get a 1.5× boost.</li>
+							<li>The ten strongest posts from people you follow get a 2× boost. Other posts from them can still qualify.</li>
+							<li>Each author gets up to two spots. Their second post scores 35% less.</li>
 						</ul>
-						<p>Click the info icon next to any post's score to see the detailed calculation.</p>
-						<p>This feed refreshes periodically and is unique to your account. If you're new, it may take a few minutes to generate for you.</p>
+						<p>Select a score to see how it was calculated at the last update.</p>
 					</MkInfo>
 
 					<div class="timeline">
@@ -42,13 +42,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 							<div v-for="post in posts" :key="post.note.id" class="post-item">
 								<div class="post-content">
 									<MkNote :note="post.note"/>
-									<div class="score-badge">
-										<i class="ti ti-award"></i>
-										<span>{{ formatNumber(post.score) }}</span>
-										<button class="info-button _button" @click="showScoreDetails(post)">
-											<i class="ti ti-info-circle"></i>
-										</button>
-									</div>
+									<button class="score-badge _button" :aria-label="`Show how the score of ${formatNumber(post.score)} was calculated`" @click="showScoreDetails(post)">
+										<i class="ph-trophy ph-bold"></i>
+										<span>Score {{ formatNumber(post.score) }}</span>
+										<i class="ph-info ph-bold"></i>
+									</button>
 								</div>
 							</div>
 						</TransitionGroup>
@@ -62,6 +60,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script lang="ts" setup>
 import { computed, onMounted, ref } from 'vue';
+import type { entities } from 'misskey-js';
 import MkNote from '@/components/MkNote.vue';
 import MkLoading from '@/components/global/MkLoading.vue';
 import MkInfo from '@/components/MkInfo.vue';
@@ -74,11 +73,7 @@ import { definePage } from '@/page.js';
 
 const $i = ensureSignin();
 
-type Post = {
-	note: any;
-	score: number;
-	scoreExplanation: any;
-};
+type Post = entities.TopPostsResponse[number];
 
 const posts = ref<Post[]>([]);
 const error = ref<string | null>(null);
@@ -101,16 +96,18 @@ async function fetchPosts() {
 			limit: 25,
 		});
 
-		// Check if the data is an array (as expected)
 		if (Array.isArray(data)) {
-			posts.value = data as Post[];
+			posts.value = data;
 		} else {
 			posts.value = [];
 			error.value = 'Unexpected API response format';
 			console.error('Unexpected API response format', data);
 		}
-	} catch (err: any) {
-		error.value = err.message || 'Could not load top posts';
+	} catch (err) {
+		// API failures are rejected with the plain error object from the response, not an Error.
+		error.value = err != null && typeof err === 'object' && 'message' in err && typeof err.message === 'string'
+			? err.message
+			: 'Could not load top posts';
 		console.error('Error fetching top posts:', err);
 	} finally {
 		loading.value = false;
@@ -118,25 +115,26 @@ async function fetchPosts() {
 }
 
 function showScoreDetails(post: Post) {
-	const explanation = post.scoreExplanation;
+	const { engagement, recency, local, diversity, following } = post.scoreExplanation.components;
+	const followReason = !following.is_following ? 'You don’t follow this author'
+		: following.boost > 1 ? 'Top ten from people you follow' : 'Following, outside the top ten';
 
 	os.alert({
 		type: 'info',
-		title: 'Score Details',
-		text: `Total Score: ${formatNumber(explanation.total_score)}
-Formula: ${explanation.formula}
+		title: `Score ${formatNumber(post.score)}`,
+		text: `${post.scoreExplanation.formula}
+${formatNumber(engagement.score)} × ${formatNumber(recency.factor)} × ${local.factor} × ${diversity.factor} × ${following.boost}
 
-Engagement Score: ${formatNumber(explanation.components.engagement.score)}
-- Renotes: ${explanation.components.engagement.renotes.count} × ${explanation.components.engagement.renotes.weight} = ${formatNumber(explanation.components.engagement.renotes.contribution)}
-- Replies: ${explanation.components.engagement.replies.count} × ${explanation.components.engagement.replies.weight} = ${formatNumber(explanation.components.engagement.replies.contribution)}
-- Reactions: ${explanation.components.engagement.reactions.count} × ${explanation.components.engagement.reactions.weight} = ${formatNumber(explanation.components.engagement.reactions.contribution)}
+Engagement • ${formatNumber(engagement.score)}
+${engagement.formula}
+${engagement.renotes.count} renotes × ${engagement.renotes.weight} = ${engagement.renotes.contribution}
+√${engagement.replies.count} replies ≈ ${formatNumber(engagement.replies.contribution)}
+${engagement.reactions.count} reactions
 
-Recency Factor: ${formatNumber(explanation.components.recency.factor)}
-- Hours Old: ${formatNumber(explanation.components.recency.hours_old, 1)}
-- Formula: ${explanation.components.recency.formula}
-
-Following Boost: ${explanation.components.following.boost}
-- Is Following: ${explanation.components.following.is_following ? 'Yes' : 'No'}`,
+${formatNumber(recency.hours_old, 1)} hours old • ×${formatNumber(recency.factor)}
+${local.factor > 1 ? 'Local post' : 'Remote post'} • ×${local.factor}
+${diversity.factor < 1 ? 'Second' : 'First'} post by this author • ×${diversity.factor}
+${followReason} • ×${following.boost}`,
 	});
 }
 
@@ -159,9 +157,9 @@ definePage(() => ({
 }));
 </script>
 
-<style lang="scss">
+<style lang="scss" scoped>
 .top-posts {
-	margin: var(--margin);
+	margin: var(--MI-margin);
 }
 
 .info {
@@ -195,54 +193,33 @@ definePage(() => ({
 }
 
 .post-item {
-	position: relative;
-
 	background: color-mix(in srgb, var(--MI_THEME-panel) 65%, transparent);
 
 	&:not(:last-child) {
-		border-bottom: 1px solid var(--divider);
+		border-bottom: 1px solid var(--MI_THEME-divider);
 	}
 }
 
 .post-content {
-	position: relative;
-
-	&:hover {
-		background: var(--X2);
-	}
+	display: flow-root;
 }
 
 .score-badge {
-	position: absolute;
-	top: 14px;
-	right: 14px;
 	display: flex;
 	align-items: center;
 	gap: 0.4em;
-	background: var(--accent);
-	color: var(--accentFg);
-	padding: 4px 8px;
-	border-radius: 999px;
+	margin: 0 var(--MI-margin) 12px auto;
+	padding: 4px 10px;
+	border-radius: var(--MI-radius-ellipse);
+	background: var(--MI_THEME-accentedBg);
+	color: var(--MI_THEME-accent);
 	font-size: 0.85em;
 	font-weight: bold;
-	box-shadow: 0 2px 4px var(--shadowAlt);
+	font-variant-numeric: tabular-nums;
 
-	i {
-		font-size: 0.95em;
-	}
-
-	.info-button {
-		color: var(--accentFg);
-		opacity: 0.8;
-		padding: 2px;
-		font-size: 0.95em;
-		line-height: 1;
-		border-radius: 999px;
-
-		&:hover {
-			opacity: 1;
-			background: rgba(255, 255, 255, 0.2);
-		}
+	&:hover, &:focus-visible {
+		background: var(--MI_THEME-accent);
+		color: var(--MI_THEME-fgOnAccent);
 	}
 }
 
@@ -250,22 +227,13 @@ definePage(() => ({
 	margin: auto;
 	padding: 32px;
 	text-align: center;
-	color: var(--fg);
+	color: var(--MI_THEME-fg);
 
 	img {
 		vertical-align: middle;
 		height: 128px;
 		margin-bottom: 16px;
 		opacity: 0.5;
-	}
-}
-
-@media (max-width: 500px) {
-	.score-badge {
-		top: 0;
-		right: 8px;
-		padding: 3px 6px;
-		font-size: 0.8em;
 	}
 }
 </style>

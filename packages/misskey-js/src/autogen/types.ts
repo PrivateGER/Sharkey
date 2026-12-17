@@ -9578,7 +9578,7 @@ export type paths = {
          * top-posts
          * @description No description provided.
          *
-         *     **Credential required**: *No*
+         *     **Credential required**: *Yes* / **Permission**: *read:account*
          */
         post: operations['top-posts'];
         delete?: never;
@@ -47420,7 +47420,45 @@ export interface operations {
                     'application/json': {
                         note: components['schemas']['Note'];
                         score: number;
-                        scoreExplanation: Record<string, never>;
+                        scoreExplanation: {
+                            total_score: number;
+                            formula: string;
+                            components: {
+                                engagement: {
+                                    score: number;
+                                    formula: string;
+                                    renotes: {
+                                        count: number;
+                                        weight: number;
+                                        contribution: number;
+                                    };
+                                    replies: {
+                                        count: number;
+                                        contribution: number;
+                                    };
+                                    reactions: {
+                                        count: number;
+                                        weight: number;
+                                        contribution: number;
+                                    };
+                                };
+                                recency: {
+                                    hours_old: number;
+                                    factor: number;
+                                    formula: string;
+                                };
+                                local: {
+                                    factor: number;
+                                };
+                                diversity: {
+                                    factor: number;
+                                };
+                                following: {
+                                    is_following: boolean;
+                                    boost: number;
+                                };
+                            };
+                        };
                     }[];
                 };
             };
