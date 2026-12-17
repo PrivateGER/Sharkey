@@ -639,6 +639,7 @@ export const ROUTE_DEF = [{
 {
 	path: '/services',
 	component: page(() => import('@/pages/services.vue')),
+	hash: 'initialTab',
 	loginRequired: false,
 }, {
 	path: '/:(*)',
