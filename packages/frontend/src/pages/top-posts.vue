@@ -104,7 +104,10 @@ async function fetchPosts() {
 			console.error('Unexpected API response format', data);
 		}
 	} catch (err) {
-		error.value = err instanceof Error ? err.message : 'Could not load top posts';
+		// API failures are rejected with the plain error object from the response, not an Error.
+		error.value = err != null && typeof err === 'object' && 'message' in err && typeof err.message === 'string'
+			? err.message
+			: 'Could not load top posts';
 		console.error('Error fetching top posts:', err);
 	} finally {
 		loading.value = false;
