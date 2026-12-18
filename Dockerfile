@@ -1,6 +1,6 @@
 # syntax = docker/dockerfile:1.10
 
-ARG NODE_VERSION=26-alpine3.24
+ARG NODE_VERSION=26.15.1-alpine3.24
 
 FROM node:${NODE_VERSION} as build
 
