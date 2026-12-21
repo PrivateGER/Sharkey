@@ -199,13 +199,13 @@ export class BackgroundTaskProcessorService {
 		//  1. We expect success (success=true) from a responding instance (isNotResponding=false).
 		//  2. We expect failure (success=false) from a non-responding instance (isNotResponding=true).
 		// If they are equal, then we need to update the cached state.
-		const updateNotResponding = success === instance.isNotResponding;
+		const updateNotResponding = success === instance.isNotResponding || (!success && instance.notRespondingSince == null);
 
 		// If we get a permanent failure, then we need to immediately suspend the instance
 		const updateGoneSuspended = task.result === 'perm-fail' && instance.suspensionState !== 'goneSuspended';
 
 		// Check if we need to auto-suspend the instance
-		const updateAutoSuspended = instance.isNotResponding && instance.notRespondingSince && instance.suspensionState === 'none' && instance.notRespondingSince.getTime() <= this.timeService.now - 1000 * 60 * 60 * 24 * 7;
+		const updateAutoSuspended = !success && instance.isNotResponding && instance.notRespondingSince && instance.suspensionState === 'none' && instance.notRespondingSince.getTime() <= this.timeService.now - 1000 * 60 * 60 * 24 * 7;
 
 		// This is messy, but we need to minimize updates to space in Postgres blocks.
 		if (updateNotResponding || updateGoneSuspended || updateAutoSuspended) {
