@@ -7,6 +7,7 @@ process.env.NODE_ENV = 'test';
 
 import { jest } from '@jest/globals';
 import { Test } from '@nestjs/testing';
+import { In } from 'typeorm';
 import { MockRedis } from '../misc/MockRedis.js';
 import { FakeCacheManagementService } from '../misc/FakeCacheManagementService.js';
 import type { TestingModule } from '@nestjs/testing';
@@ -30,10 +31,12 @@ describe(CollapsedQueueService, () => {
 	let service: CollapsedQueueService;
 	let idService: IdService;
 	let instancesRepository: InstancesRepository;
+	const createdHosts: string[] = [];
 
 	async function createInstance(data: Partial<MiInstance> = {}): Promise<string> {
 		const host = `${secureRndstr(12).toLowerCase()}.test`;
 		await instancesRepository.insert({ id: idService.gen(), host, firstRetrievedAt: new Date(), ...data });
+		createdHosts.push(host);
 		return host;
 	}
 
@@ -71,6 +74,7 @@ describe(CollapsedQueueService, () => {
 	});
 
 	afterAll(async () => {
+		await instancesRepository.delete({ host: In(createdHosts) });
 		await app.close();
 	});
 
@@ -157,6 +161,37 @@ describe(CollapsedQueueService, () => {
 			const instance = await updateInstance(host, { shouldSuspendNotResponding: true });
 
 			expect(instance.suspensionState).toBe('none');
+		});
+
+		test('a success after a failure in the same job marks the instance responding', async () => {
+			const host = await createInstance({ isNotResponding: true, notRespondingSince: null });
+
+			service.updateInstanceQueue.enqueue(host, { notRespondingSince: new Date('2026-12-01T00:00:00Z') });
+			const instance = await updateInstance(host, { notRespondingSince: null });
+
+			expect(instance.notRespondingSince).toBeNull();
+			expect(instance.isNotResponding).toBe(false);
+		});
+
+		test('a failure after a success in the same job marks the instance not responding', async () => {
+			const host = await createInstance();
+			const failedAt = new Date('2026-12-01T00:00:01Z');
+
+			service.updateInstanceQueue.enqueue(host, { notRespondingSince: null });
+			const instance = await updateInstance(host, { notRespondingSince: failedAt });
+
+			expect(instance.notRespondingSince).toEqual(failedAt);
+			expect(instance.isNotResponding).toBe(true);
+		});
+
+		test('consecutive failures in the same job keep the earliest date', async () => {
+			const host = await createInstance();
+			const firstFailure = new Date('2026-12-01T00:00:00Z');
+
+			service.updateInstanceQueue.enqueue(host, { notRespondingSince: firstFailure });
+			const instance = await updateInstance(host, { notRespondingSince: new Date('2026-12-02T00:00:00Z') });
+
+			expect(instance.notRespondingSince).toEqual(firstFailure);
 		});
 
 		test.each([

@@ -115,7 +115,7 @@ export class CollapsedQueueService implements OnApplicationShutdown {
 				limiter: 2, // Low concurrency, this table is slow for some reason
 				collapse: (oldJob, newJob) => ({
 					latestRequestReceivedAt: maxDate(oldJob.latestRequestReceivedAt, newJob.latestRequestReceivedAt),
-					notRespondingSince: minDate(oldJob.notRespondingSince, newJob.notRespondingSince),
+					notRespondingSince: mergeNotRespondingSince(oldJob.notRespondingSince, newJob.notRespondingSince),
 					shouldUnsuspend: or(oldJob.shouldUnsuspend, newJob.shouldUnsuspend),
 					shouldSuspendGone: or(oldJob.shouldSuspendGone, newJob.shouldSuspendGone),
 					shouldSuspendNotResponding: or(oldJob.shouldSuspendNotResponding, newJob.shouldSuspendNotResponding),
@@ -449,6 +449,13 @@ function maxDate(first: Date | null | undefined, second: Date | null | undefined
 	return first.getTime() > second.getTime()
 		? first
 		: second;
+}
+
+// The newer job decides whether the instance is responding; consecutive failures keep the earliest date.
+function mergeNotRespondingSince(older: Date | null | undefined, newer: Date | null | undefined): Date | null | undefined {
+	if (newer === undefined) return older;
+	if (newer === null || older == null) return newer;
+	return minDate(older, newer);
 }
 
 function minDate(first: Date, second: Date): Date;
