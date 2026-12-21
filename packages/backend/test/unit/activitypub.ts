@@ -43,6 +43,8 @@ import { secureRndstr } from '@/misc/secure-rndstr.js';
 import { DownloadService } from '@/core/DownloadService.js';
 import { genAidx } from '@/misc/id/aidx.js';
 import { IdService } from '@/core/IdService.js';
+import { IdentifiableError } from '@/misc/identifiable-error.js';
+import { isRetryableError } from '@/misc/is-retryable-error.js';
 
 const host = 'https://host1.test';
 
@@ -260,6 +262,43 @@ describe('ActivityPub', () => {
 			assert.deepStrictEqual(note?.uri, post.id);
 			assert.deepStrictEqual(note.visibility, 'public');
 			assert.deepStrictEqual(note.text, post.content);
+		});
+	});
+
+	describe('Reply chain failures', () => {
+		function countReplyErrors(err: unknown): number {
+			let count = 0;
+			for (let e = err; e instanceof Error; e = e.cause) {
+				if (e instanceof IdentifiableError && e.id === '1ebf0a96-2769-4973-a6c2-3dcbad409dff') count++;
+			}
+			return count;
+		}
+
+		async function createChain(rootRegistered: boolean): Promise<unknown> {
+			const actor = createRandomActor();
+			const root = { ...createRandomNote(actor), attributedTo: undefined };
+			const middle = { ...createRandomNote(actor), inReplyTo: root.id };
+			const leaf = { ...createRandomNote(actor), inReplyTo: middle.id };
+			resolver.register(actor.id, actor);
+			if (rootRegistered) resolver.register(root.id, root);
+			resolver.register(middle.id, middle);
+			resolver.register(leaf.id, leaf);
+
+			return await noteService.createNote(leaf.id, undefined, resolver, true).then(() => assert.fail('expected createNote to fail'), (err: unknown) => err);
+		}
+
+		test('a permanently invalid ancestor is not retried and wrapped only once', async () => {
+			const err = await createChain(true);
+
+			assert.strictEqual(isRetryableError(err), false);
+			assert.strictEqual(countReplyErrors(err), 1);
+		});
+
+		test('a temporary ancestor failure stays retryable', async () => {
+			const err = await createChain(false);
+
+			assert.strictEqual(isRetryableError(err), true);
+			assert.strictEqual(countReplyErrors(err), 1);
 		});
 	});
 

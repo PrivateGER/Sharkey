@@ -292,8 +292,9 @@ export class ApNoteService implements OnModuleInit {
 					return x;
 				})
 				.catch(err => {
+					if (err instanceof IdentifiableError && err.id === '1ebf0a96-2769-4973-a6c2-3dcbad409dff') throw err;
 					this.logger.warn(`error ${renderInlineError(err)} fetching inReplyTo ${note.inReplyTo} for note ${entryUri}`);
-					throw new IdentifiableError('1ebf0a96-2769-4973-a6c2-3dcbad409dff', `failed to create note ${entryUri}: could not fetch inReplyTo ${note.inReplyTo}`, true, err);
+					throw new IdentifiableError('1ebf0a96-2769-4973-a6c2-3dcbad409dff', `failed to create note ${entryUri}: could not fetch inReplyTo ${note.inReplyTo}`, isRetryableError(err), err);
 				})
 			: null;
 
@@ -478,8 +479,9 @@ export class ApNoteService implements OnModuleInit {
 					return x;
 				})
 				.catch(err => {
+					if (err instanceof IdentifiableError && err.id === '1ebf0a96-2769-4973-a6c2-3dcbad409dff') throw err;
 					this.logger.warn(`error ${renderInlineError(err)} fetching inReplyTo ${note.inReplyTo} for note ${entryUri}`);
-					throw new IdentifiableError('1ebf0a96-2769-4973-a6c2-3dcbad409dff', `failed to update note ${entryUri}: could not fetch inReplyTo ${note.inReplyTo}`, true, err);
+					throw new IdentifiableError('1ebf0a96-2769-4973-a6c2-3dcbad409dff', `failed to update note ${entryUri}: could not fetch inReplyTo ${note.inReplyTo}`, isRetryableError(err), err);
 				})
 			: null;
 
