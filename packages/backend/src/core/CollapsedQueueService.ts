@@ -143,13 +143,10 @@ export class CollapsedQueueService implements OnApplicationShutdown {
 					}
 
 					// null (responding) > Date (not responding)
-					if (job.notRespondingSince != null) {
-						qb.setSql('notRespondingSince', `
-							CASE
-								WHEN "notRespondingSince" IS NULL THEN NULL
-								ELSE LEAST("notRespondingSince", :notRespondingSince)
-							END
-						`, { notRespondingSince: job.notRespondingSince });
+					if (job.latestRequestReceivedAt) {
+						qb.setValue('notRespondingSince', null);
+					} else if (job.notRespondingSince != null) {
+						qb.setSql('notRespondingSince', 'LEAST("notRespondingSince", :notRespondingSince)', { notRespondingSince: job.notRespondingSince });
 					} else if (job.notRespondingSince === null) {
 						qb.setValue('notRespondingSince', null);
 					}
@@ -180,7 +177,7 @@ export class CollapsedQueueService implements OnApplicationShutdown {
 								ELSE 'none'::instance_suspensionstate_enum
 							END
 						`);
-					} else if (job.shouldSuspendNotResponding) {
+					} else if (job.shouldSuspendNotResponding && !job.latestRequestReceivedAt && job.notRespondingSince !== null) {
 						qb.setSql('suspensionState', `
 							CASE
 									WHEN "suspensionState" = 'manuallySuspended' THEN 'manuallySuspended'::instance_suspensionstate_enum
